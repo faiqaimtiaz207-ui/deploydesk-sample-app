@@ -4,23 +4,26 @@ This repository is a small deployment target used to demonstrate the DeployDesk 
 
 ## Contents
 
-- `sample-app/` — dependency-free Node.js service. `GET /health` returns `status`, `version`, and `deployment_id`.
-- `.github/workflows/deploy-sample.yml` — manually triggered workflow that builds the `sample-app/` Docker image, publishes it to GitHub Container Registry (GHCR), triggers a Render deploy, and verifies the live `/health` identity.
+- `sample-app/worker.js` — dependency-free Cloudflare Worker. `GET /health` returns `status`, `version`, and `deployment_id`.
+- `sample-app/server.js` — matching Node.js copy for local checks.
+- `sample-app/wrangler.toml` — Cloudflare Worker configuration.
+- `.github/workflows/deploy-sample.yml` — manually triggered workflow that deploys the Worker with Wrangler and verifies the live `/health` identity.
 
 ## Pipeline
 
 1. DeployDesk Lite starts **Actions → Deploy sample app** with a unique `deployment_id`.
-2. The workflow pushes `ghcr.io/<owner>/deploydesk-lite-sample:latest` and a versioned tag.
-3. Unless `publish_only` is checked, the workflow calls the Render deploy hook with the versioned image tag and polls the live `/health` URL until `version` and `deployment_id` match this run.
+2. The workflow runs `wrangler deploy` with `APP_VERSION` and `DEPLOYMENT_ID` set to this run's values.
+3. It polls `SAMPLE_APP_URL/health` until `status`, `version`, and `deployment_id` match this run.
 
-## One-time setup
+## One-time setup (free, no credit card)
 
-1. Run **Deploy sample app** with `publish_only` checked to publish the first image.
-2. Make the `deploydesk-lite-sample` GHCR package public (it contains no secrets) or configure a read-only registry credential in Render.
-3. Create a **Render Free Web Service** from the existing image `ghcr.io/faiqaimtiaz207-ui/deploydesk-lite-sample:latest` with health check path `/health`.
+1. Create a free Cloudflare account and open **Workers & Pages** once to choose your `workers.dev` subdomain.
+2. Copy your Cloudflare Account ID.
+3. Create an API token using the **Edit Cloudflare Workers** template.
 4. In this repository's **Settings → Secrets and variables → Actions**:
-   - Add secret `RENDER_DEPLOY_HOOK_URL` (the Render service's deploy hook URL).
-   - Add variable `SAMPLE_APP_URL` (the Render service base URL, without `/health`).
-5. Run **Deploy sample app** with `publish_only` unchecked.
+   - Add secret `CLOUDFLARE_API_TOKEN` (the API token).
+   - Add secret `CLOUDFLARE_ACCOUNT_ID` (the Account ID).
+   - Add variable `SAMPLE_APP_URL` = `https://deploydesk-lite-sample.<your-subdomain>.workers.dev`.
+5. Run **Actions → Deploy sample app** manually once to confirm it deploys and verifies `/health`.
 
 Never store tokens, `.env` files, or private keys in this repository.

@@ -2,7 +2,7 @@
   "name": "deploydesk-lite-sample-app",
   "version": "0.1.0",
   "private": true,
-  "description": "Minimal containerized sample service for the deployment pipeline.",
+  "description": "Minimal sample service for the deployment pipeline.",
   "scripts": {
     "start": "node server.js"
   }
