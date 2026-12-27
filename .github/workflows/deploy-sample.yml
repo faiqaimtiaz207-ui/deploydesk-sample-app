@@ -1,0 +1,136 @@
+name: Deploy sample app
+run-name: DeployDesk deployment ${{ inputs.deployment_id || format('manual-{0}-{1}', github.run_id, github.run_attempt) }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      deployment_id:
+        description: "DeployDesk deployment ID used to match status callbacks"
+        required: false
+        type: string
+      publish_only:
+        description: "Build and publish the image without redeploying Render (first-time setup)"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: deploydesk-sample-app
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build, deploy, and verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set build identity
+        id: build
+        env:
+          DEPLOYMENT_ID_INPUT: ${{ inputs.deployment_id }}
+        shell: bash
+        run: |
+          if [[ -n "$DEPLOYMENT_ID_INPUT" && ! "$DEPLOYMENT_ID_INPUT" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$ ]]; then
+            echo "deployment_id must be a UUIDv4" >&2
+            exit 1
+          fi
+          echo "version=run-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+          echo "deployment_id=${DEPLOYMENT_ID_INPUT:-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}}" >> "$GITHUB_OUTPUT"
+
+      - name: Normalize GHCR image name
+        id: image
+        env:
+          REPOSITORY_OWNER: ${{ github.repository_owner }}
+        shell: bash
+        run: |
+          image_name=$(printf '%s' "$REPOSITORY_OWNER/deploydesk-lite-sample" | tr '[:upper:]' '[:lower:]')
+          echo "name=$image_name" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and publish image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./sample-app
+          push: true
+          tags: |
+            ghcr.io/${{ steps.image.outputs.name }}:latest
+            ghcr.io/${{ steps.image.outputs.name }}:${{ steps.build.outputs.version }}
+          build-args: |
+            APP_VERSION=${{ steps.build.outputs.version }}
+            DEPLOYMENT_ID=${{ steps.build.outputs.deployment_id }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: Show first-time setup instructions
+        if: ${{ inputs.publish_only }}
+        env:
+          IMAGE_NAME: ${{ steps.image.outputs.name }}
+        run: |
+          echo "Published ghcr.io/${IMAGE_NAME}:latest"
+          echo "In Render, create a Free Web Service from existing image ghcr.io/${IMAGE_NAME}:latest, expose port 8080, set health check path to /health, then add RENDER_DEPLOY_HOOK_URL as an Actions secret and SAMPLE_APP_URL as an Actions variable."
+
+      - name: Redeploy Render service
+        if: ${{ !inputs.publish_only }}
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          IMAGE_REF: ghcr.io/${{ steps.image.outputs.name }}:${{ steps.build.outputs.version }}
+        shell: bash
+        run: |
+          : "${RENDER_DEPLOY_HOOK_URL:?Add the RENDER_DEPLOY_HOOK_URL Actions secret}"
+          encoded_image=$(jq -rn --arg value "$IMAGE_REF" '$value | @uri')
+          separator='&'
+          if [[ "$RENDER_DEPLOY_HOOK_URL" != *\?* ]]; then separator='?'; fi
+          response_file=$(mktemp)
+          status=$(curl --silent --show-error --output "$response_file" --write-out '%{http_code}' \
+            --request POST \
+            "${RENDER_DEPLOY_HOOK_URL}${separator}imgURL=${encoded_image}" || true)
+          if [[ "$status" != "200" && "$status" != "202" ]]; then
+            echo "Render deploy hook rejected the request (HTTP ${status:-none})." >&2
+            cat "$response_file" >&2 || true
+            exit 1
+          fi
+          echo "Render accepted the deploy request for ${IMAGE_REF} (HTTP ${status})."
+
+      - name: Verify live deployment
+        if: ${{ !inputs.publish_only }}
+        env:
+          SAMPLE_APP_URL: ${{ vars.SAMPLE_APP_URL }}
+          EXPECTED_VERSION: ${{ steps.build.outputs.version }}
+          EXPECTED_DEPLOYMENT_ID: ${{ steps.build.outputs.deployment_id }}
+        shell: bash
+        run: |
+          : "${SAMPLE_APP_URL:?Add the SAMPLE_APP_URL Actions variable}"
+          url="${SAMPLE_APP_URL%/}/health"
+          for attempt in $(seq 1 60); do
+            body=$(curl --silent --show-error --fail --max-time 10 "$url" 2>/dev/null || true)
+            if printf '%s' "$body" | jq -e \
+              --arg version "$EXPECTED_VERSION" \
+              --arg deployment_id "$EXPECTED_DEPLOYMENT_ID" \
+              '.status == "ok" and .version == $version and .deployment_id == $deployment_id' >/dev/null; then
+              printf 'Verified %s: ' "$url"
+              printf '%s\n' "$body" | jq -c .
+              exit 0
+            fi
+            echo "Waiting for deployment ${EXPECTED_DEPLOYMENT_ID} to become healthy (attempt ${attempt}/60)."
+            sleep 10
+          done
+          echo "The live health response did not match this workflow's version and deployment ID." >&2
+          printf 'Last response: %s\n' "${body:-<no response>}" >&2
+          exit 1
