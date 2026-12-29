@@ -1,9 +1,11 @@
 {
-  "name": "deploydesk-lite-sample-app",
-  "version": "0.1.0",
+  "name": "deploydesk-demo-app",
+  "version": "0.2.0",
   "private": true,
-  "description": "Minimal sample service for the deployment pipeline.",
+  "type": "module",
+  "description": "Deployable DeployDesk demo Worker with a live build-identity page and JSON API.",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node --test"
   }
 }

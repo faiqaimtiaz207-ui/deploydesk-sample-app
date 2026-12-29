@@ -1,13 +1,41 @@
-# DeployDesk sample application
+# DeployDesk Demo Worker
 
-A tiny service used to exercise the GitHub Actions -> Cloudflare Workers deployment pipeline.
+A tiny dependency-free Cloudflare Worker used to demonstrate the DeployDesk Lite deployment pipeline.
 
-- `GET /health` returns `status`, `version`, and `deployment_id` as JSON.
-- `GET /` returns the same build identity for quick inspection.
-- `worker.js` is the Cloudflare Worker deployed by the workflow. `wrangler.toml` configures it.
-- `server.js` is a dependency-free Node.js copy for local checks. `APP_VERSION` and `DEPLOYMENT_ID` come from the environment; both versions use `local` defaults.
-- `APP_VERSION` and `DEPLOYMENT_ID` are passed by the workflow with Wrangler `--var` so the live `/health` response proves the exact workflow deployment is running.
+## Endpoints
 
-Run the Node copy locally with `npm start` from this directory, then visit `http://localhost:8080/health`.
+| Endpoint | Response |
+| --- | --- |
+| `GET /` | HTML deployment page showing `APP_VERSION`, `DEPLOYMENT_ID`, runtime, deployment steps, and live API buttons |
+| `GET /health` | `{"status":"ok","version":"...","deployment_id":"..."}` — required by the workflow and DeployDesk |
+| `GET /api/info` | JSON metadata (app name, version, deployment ID, runtime, Cloudflare colo, timestamp) |
+| `GET /api/ping` | `{"ok":true,"message":"pong","version":"...","timestamp":"..."}` |
+| `GET /api/hello?name=Teacher` | Safe JSON greeting; names are trimmed, control characters removed, and capped at 40 characters |
 
-Deployments are published by the repository workflow at `.github/workflows/deploy-sample.yml`. DeployDesk triggers that workflow and tracks its progress.
+Everything else returns `404 {"error":"not_found"}`. All responses include `cache-control: no-store`; HTML responses also send a restrictive Content Security Policy.
+
+## Files
+
+- `app.js` — shared request handler and page renderer.
+- `worker.js` — Worker entrypoint (`fetch(request, env)`).
+- `server.js` — Node.js preview server.
+- `app.test.mjs` — Node test suite (`npm test` in this folder).
+- `wrangler.toml` — Worker name (`deploydesk-lite-sample`) and entry file.
+
+`APP_VERSION` and `DEPLOYMENT_ID` come from Wrangler `--var` during deployment, or from environment variables for the local Node server (defaults: `local`). The workflow passes them so the live `/health` response proves that this exact workflow run is serving traffic.
+
+Run the Node preview locally:
+
+```sh
+npm start
+# http://localhost:8080/
+# http://localhost:8080/health
+```
+
+Run the tests:
+
+```sh
+npm test
+```
+
+Deployments are published by `.github/workflows/deploy-sample.yml`. DeployDesk Lite triggers that workflow and tracks its progress.
